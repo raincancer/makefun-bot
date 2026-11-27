@@ -1,0 +1,50 @@
+name: make.fun Local Development
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'make.fun command to run (e.g., "record --contest tiny-chess", "status", "seal")'
+        required: true
+        type: string
+      working_dir:
+        description: 'Working directory (relative to workspace)'
+        required: false
+        default: 'makefun'
+        type: string
+
+env:
+  MAKEFUN_ORIGIN: https://make.fun
+  MAKEFUN_API_KEY: ${{ secrets.MAKEFUN_API_KEY }}
+
+jobs:
+  dev:
+    name: make.fun dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}/${{ github.event.inputs.working_dir }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - run: corepack enable pnpm
+
+      - run: pnpm install -g @makefun/kit
+
+      - name: Run custom command
+        run: |
+          if [ -z "$MAKEFUN_API_KEY" ]; then
+            echo "::error::MAKEFUN_API_KEY secret not set"
+            exit 1
+          fi
+          echo "$MAKEFUN_API_KEY" | makefun auth login --stdin
+          makefun ${{ github.event.inputs.command }}

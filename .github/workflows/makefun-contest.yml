@@ -1,0 +1,111 @@
+name: make.fun Contest
+
+on:
+  workflow_dispatch:
+    inputs:
+      contest:
+        description: 'Contest slug (e.g., gta6-01, tiny-chess)'
+        required: true
+        type: string
+      action:
+        description: 'Action to run'
+        required: true
+        type: choice
+        options:
+          - record
+          - seal
+          - submit
+          - status
+      repo_path:
+        description: 'Repository path (relative to workspace root)'
+        required: false
+        default: 'makefun/bot-${{ github.event.inputs.contest }}'
+        type: string
+
+env:
+  MAKEFUN_ORIGIN: https://make.fun
+  MAKEFUN_API_KEY: ${{ secrets.MAKEFUN_API_KEY }}
+
+jobs:
+  makefun:
+    name: make.fun ${{ github.event.inputs.action }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}/${{ github.event.inputs.repo_path }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install pnpm
+        run: corepack enable pnpm
+
+      - name: Install make.fun kit
+        run: pnpm install -g @makefun/kit
+
+      - name: Verify API key
+        run: |
+          if [ -z "$MAKEFUN_API_KEY" ]; then
+            echo "::error::MAKEFUN_API_KEY secret not set"
+            exit 1
+          fi
+          echo "API key configured (expires: $(echo $MAKEFUN_API_KEY | cut -d'.' -f2 | base64 -d 2>/dev/null | jq -r .exp // 'unknown'))"
+
+      - name: Authenticate with make.fun
+        run: |
+          echo "$MAKEFUN_API_KEY" | makefun auth login --stdin
+          makefun whoami
+
+      - name: Run make.fun action
+        id: makefun_action
+        run: |
+          case "${{ github.event.inputs.action }}" in
+            record)
+              echo "Starting recording for contest: ${{ github.event.inputs.contest }}"
+              makefun record --contest ${{ github.event.inputs.contest }}
+              ;;
+            seal)
+              echo "Sealing recording for contest: ${{ github.event.inputs.contest }}"
+              makefun seal
+              ;;
+            submit)
+              echo "Submitting entry for contest: ${{ github.event.inputs.contest }}"
+              makefun submit
+              ;;
+            status)
+              echo "Checking status for contest: ${{ github.event.inputs.contest }}"
+              makefun status
+              ;;
+            *)
+              echo "Unknown action: ${{ github.event.inputs.action }}"
+              exit 1
+              ;;
+          esac
+
+      - name: Upload recording artifacts
+        if: github.event.inputs.action == 'record' || github.event.inputs.action == 'seal'
+        uses: actions/upload-artifact@v4
+        with:
+          name: makefun-recording-${{ github.event.inputs.contest }}
+          path: |
+            .makefun/recordings.json
+            .makefun/compress.json
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          echo "## make.fun ${{ github.event.inputs.action }} completed" >> $GITHUB_STEP_SUMMARY
+          echo "- Contest: ${{ github.event.inputs.contest }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Repo: ${{ github.event.inputs.repo_path }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Action: ${{ github.event.inputs.action }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Timestamp: $(date -u +"%Y-%m-%d %H:%M:%S UTC")" >> $GITHUB_STEP_SUMMARY
